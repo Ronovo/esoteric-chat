@@ -1,26 +1,19 @@
-import base64
-import time
 from urllib.parse import parse_qs, urlsplit
 
-import jwt
 import pytest
-from cryptography.hazmat.primitives.asymmetric import rsa
-from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+from ronovo_portfolio_auth import portfolio_sso
 
 from esoteric_chat.server import create_app
 
 
 @pytest.fixture
 def issue(monkeypatch):
-    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    public = key.public_key().public_bytes(Encoding.DER, PublicFormat.SubjectPublicKeyInfo)
+    key, public_key = portfolio_sso.new_key_pair()
     monkeypatch.setenv("PORTFOLIO_SSO_URL", "http://portfolio.test")
-    monkeypatch.setenv("PORTFOLIO_SSO_PUBLIC_KEY", base64.b64encode(public).decode())
+    monkeypatch.setenv("PORTFOLIO_SSO_PUBLIC_KEY", public_key)
 
-    def issue(aud="esoteric-chat", sub="1", name="ronovo", expires_in=300):
-        now = int(time.time())
-        claims = {"iss": "portfolio", "aud": aud, "sub": sub, "name": name, "iat": now, "exp": now + expires_in}
-        return jwt.encode(claims, key, algorithm="RS256")
+    def issue(state, aud="esoteric-chat", sub="1", name="ronovo", expires_in=300):
+        return portfolio_sso.issue(key, aud, sub, name, state, expires_in)
     return issue
 
 
@@ -45,7 +38,7 @@ def test_portfolio_login_and_logout(issue):
     client = create_app().test_client()
     assert b"Log in with portfolio account" in client.get("/").data
     state = start_login(client)
-    res = client.post("/sso/callback", data={"state": state, "token": issue(sub="7")})
+    res = client.post("/sso/callback", data={"state": state, "token": issue(state, sub="7")})
     assert res.status_code == 302
     assert res.location == "/"
     with client.session_transaction() as sess:
@@ -56,19 +49,10 @@ def test_portfolio_login_and_logout(issue):
     assert b"Logged in as" not in client.get("/").data
 
 
-def test_portfolio_login_returns_to_the_next_page(issue):
-    client = create_app().test_client()
-    res = client.get("/sso/login?next=/coverage/")
-    state = parse_qs(urlsplit(res.location).query)["state"][0]
-    res = client.post("/sso/callback", data={"state": state, "token": issue()})
-    assert res.status_code == 302
-    assert res.location == "/coverage/"
-
-
 def test_portfolio_login_with_an_empty_name_counts_as_logged_in(issue):
     client = create_app().test_client()
     state = start_login(client)
-    client.post("/sso/callback", data={"state": state, "token": issue(name="")})
+    client.post("/sso/callback", data={"state": state, "token": issue(state, name="")})
     page = client.get("/").data
     assert b"Logged in as" in page
     assert b"Log in with portfolio account" not in page
@@ -86,7 +70,7 @@ INVALID = b"That portfolio login didn&#39;t check out. Try again."
 def test_portfolio_login_rejects_bad_callbacks(issue, bad, message):
     client = create_app().test_client()
     state = start_login(client)
-    token = issue(aud=bad.get("aud", "esoteric-chat"), expires_in=bad.get("expires_in", 300))
+    token = issue(state, aud=bad.get("aud", "esoteric-chat"), expires_in=bad.get("expires_in", 300))
     res = client.post("/sso/callback", data={"state": bad.get("state", state), "token": token})
     assert res.status_code == 302
     assert res.location == "/"
@@ -98,7 +82,7 @@ def test_portfolio_login_rejects_bad_callbacks(issue, bad, message):
 
 def test_portfolio_callback_without_a_login_in_progress(issue):
     client = create_app().test_client()
-    res = client.post("/sso/callback", data={"state": "anything", "token": issue()})
+    res = client.post("/sso/callback", data={"state": "anything", "token": issue("anything")})
     assert res.status_code == 302
     assert res.location == "/"
     assert EXPIRED in client.get("/").data

@@ -1,13 +1,12 @@
 import argparse
 import os
-import secrets
 from pathlib import Path
 
 from functools import wraps
 
 from flask import Flask, flash, jsonify, redirect, render_template, request, send_from_directory, session, url_for
 
-from ronovo_portfolio_auth import portfolio_sso
+from ronovo_portfolio_auth import portfolio_sso, web_session
 
 from .commands import ChatEngine, language_listing
 from .storage import CHAT_FIELDS, ChatLimit, ChatStore
@@ -23,38 +22,22 @@ THEMES = {"esoteric": "Esoteric", "cyberpunk": "Cyberpunk", "dark": "Dark", "lig
           "punch-card": "Punch Card", "chalkboard": "Chalkboard", "baby-girl": "Baby Girl"}
 
 
-def secret_key(data_dir):
-    """ESOTERIC_CHAT_SECRET_KEY, or a key generated once into the data folder so logins survive restarts."""
-    configured = os.environ.get("ESOTERIC_CHAT_SECRET_KEY")
-    if configured:
-        return configured
-    path = data_dir / "secret_key"
-    if not path.exists():
-        path.write_text(secrets.token_hex(32), encoding="utf-8")
-    return path.read_text(encoding="utf-8").strip()
-
-
 def create_app():
     data_dir = Path(os.environ.get("ESOTERIC_CHAT_DATA_DIR") or DEFAULT_DATA_DIR)
     data_dir.mkdir(parents=True, exist_ok=True)
     app = Flask(__name__, static_folder="static", static_url_path="/static")
-    app.config.update(
-        MAX_CONTENT_LENGTH=MAX_REQUEST_BYTES,
-        SECRET_KEY=secret_key(data_dir),
-        SESSION_COOKIE_NAME="esoteric_chat_session",
-        SESSION_COOKIE_SAMESITE="Lax",
-        SESSION_COOKIE_SECURE=os.environ.get("SECURE_COOKIES") == "1",
-    )
+    app.config["MAX_CONTENT_LENGTH"] = MAX_REQUEST_BYTES
+    web_session.configure(app, "esoteric_chat", data_dir)
     engine = ChatEngine()
     store = ChatStore(data_dir / "chats.db")
     listing = {"languages": language_listing()}
 
-    def portfolio_login(account, next_path):
+    def portfolio_login(account):
         session.clear()
         session.permanent = True
         session["portfolio_sub"] = account["sub"]
         session["portfolio_user"] = account["username"]
-        return redirect(next_path or url_for("index"))
+        return redirect(url_for("index"))
 
     def portfolio_error(reason):
         flash(portfolio_sso.LOGIN_MESSAGES[reason])
@@ -76,12 +59,11 @@ def create_app():
 
     @app.get("/")
     def index():
-        portfolio = portfolio_sso.enabled()
         sub = session.get("portfolio_sub")
         account_theme = store.theme(sub) if sub is not None else None
-        return render_template("index.html", portfolio=portfolio, logged_in=sub is not None,
+        return render_template("index.html", portfolio=portfolio_sso.enabled(), logged_in=sub is not None,
                                portfolio_user=session.get("portfolio_user"),
-                               portfolio_url=portfolio_sso.portfolio_url() if portfolio else "", themes=THEMES,
+                               portfolio_url=portfolio_sso.portfolio_url(), themes=THEMES,
                                account_theme=account_theme if account_theme in THEMES else None)
 
     @app.get("/api/languages")

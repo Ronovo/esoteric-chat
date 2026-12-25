@@ -46,7 +46,7 @@ With `PORTFOLIO_SSO_URL` (the portfolio's address) and `PORTFOLIO_SSO_PUBLIC_KEY
 (printed by the portfolio's `python sso.py`) set, the header offers to log in with a portfolio account and shows
 who is logged in. It reads **Log in as** and the portfolio username when this browser is logged in to the
 portfolio. Logged in, your chats and theme are saved to the account and come back on the next visit, on any
-device; logged out, chats last until the page is reloaded and the theme is kept in this browser. Logins last across restarts: the session key is `ESOTERIC_CHAT_SECRET_KEY` when set,
+device; logged out, chats last until the page is reloaded and the theme is kept in this browser. Logins last 30 days, across restarts: the session key is `ESOTERIC_CHAT_SECRET_KEY` when set,
 otherwise one is generated once into the data folder.
 
 ## Using the chat
